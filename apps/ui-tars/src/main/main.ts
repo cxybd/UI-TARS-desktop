@@ -5,12 +5,10 @@
 import { electronApp, optimizer } from '@electron-toolkit/utils';
 import {
   app,
-  BrowserView,
   BrowserWindow,
   desktopCapturer,
   ipcMain,
   session,
-  WebContentsView,
   screen,
 } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
@@ -71,6 +69,9 @@ const loadDevDebugTools = async () => {
     .catch(logger.error);
 };
 
+// Track main window globally for activate handler
+let mainWindow: BrowserWindow | null = null;
+
 const initializeApp = async () => {
   const isAccessibilityEnabled = app.isAccessibilitySupportEnabled();
   logger.info('isAccessibilityEnabled', isAccessibilityEnabled);
@@ -96,7 +97,7 @@ const initializeApp = async () => {
   await UTIOService.getInstance().appLaunched();
 
   logger.info('createMainWindow');
-  let mainWindow = createMainWindow();
+  mainWindow = createMainWindow();
 
   session.defaultSession.setDisplayMediaRequestHandler(
     (_request, callback) => {
@@ -111,40 +112,6 @@ const initializeApp = async () => {
     },
     { useSystemPicker: false },
   );
-
-  logger.info('mainZustandBridge');
-
-  const { unsubscribe } = registerIPCHandlers([mainWindow]);
-
-  app.on('window-all-closed', () => {
-    logger.info('window-all-closed');
-    if (!env.isMacOS) {
-      app.quit();
-    }
-  });
-
-  app.on('before-quit', () => {
-    logger.info('before-quit');
-    const windows = BrowserWindow.getAllWindows();
-    windows.forEach((window) => window.destroy());
-  });
-
-  app.on('quit', () => {
-    logger.info('app quit');
-    unsubscribe();
-  });
-
-  app.on('activate', () => {
-    logger.info('app activate');
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      mainWindow = createMainWindow();
-    } else {
-      if (!mainWindow.isVisible()) {
-        mainWindow.show();
-      }
-      mainWindow.focus();
-    }
-  });
 
   logger.info('initializeApp end');
 
@@ -163,21 +130,21 @@ const initializeApp = async () => {
 };
 
 /**
- * Register IPC handlers
+ * Register IPC handlers (called once during app initialization)
  */
-const registerIPCHandlers = (
-  wrappers: (BrowserWindow | WebContentsView | BrowserView)[],
-) => {
+const registerIPCHandlers = () => {
+  // Remove existing handlers to prevent duplicates
+  try {
+    ipcMain.removeHandler('getState');
+    ipcMain.removeHandler('utio:shareReport');
+    ipcMain.removeAllListeners('subscribe');
+  } catch (error) {
+    // Handlers might not exist on first call, ignore errors
+  }
+
   ipcMain.handle('getState', () => {
     const state = store.getState();
     return sanitizeState(state);
-  });
-
-  // 初始化时注册已有窗口
-  wrappers.forEach((wrapper) => {
-    if (wrapper instanceof BrowserWindow) {
-      windowManager.registerWindow(wrapper);
-    }
   });
 
   // only send state to the wrappers that are not destroyed
@@ -203,16 +170,41 @@ const registerIPCHandlers = (
 };
 
 /**
- * Add event listeners...
+ * Setup app event listeners (called once during app initialization)
  */
+const setupAppEventListeners = (unsubscribe: () => void) => {
+  app.on('window-all-closed', () => {
+    logger.info('window-all-closed');
+    if (!env.isMacOS) {
+      app.quit();
+    }
+  });
 
-app.on('window-all-closed', () => {
-  // Respect the OSX convention of having the application in memory even
-  // after all windows have been closed
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+  app.on('before-quit', () => {
+    logger.info('before-quit');
+    const windows = BrowserWindow.getAllWindows();
+    windows.forEach((window) => window.destroy());
+  });
+
+  app.on('quit', () => {
+    logger.info('app quit');
+    unsubscribe();
+  });
+
+  app.on('activate', () => {
+    logger.info('app activate');
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow();
+      // Register the new window with windowManager
+      windowManager.registerWindow(mainWindow);
+    } else {
+      if (!mainWindow.isVisible()) {
+        mainWindow.show();
+      }
+      mainWindow.focus();
+    }
+  });
+};
 
 app
   .whenReady()
@@ -226,9 +218,22 @@ app
       optimizer.watchWindowShortcuts(window);
     });
 
+    logger.info('mainZustandBridge');
+
+    // Register IPC handlers once
+    const { unsubscribe } = registerIPCHandlers();
+
+    // Setup app event listeners once
+    setupAppEventListeners(unsubscribe);
+
+    // Initialize app and create main window
     await initializeApp();
+
+    // Register the initial main window with windowManager
+    if (mainWindow) {
+      windowManager.registerWindow(mainWindow);
+    }
 
     logger.info('app.whenReady end');
   })
-
   .catch(console.log);
