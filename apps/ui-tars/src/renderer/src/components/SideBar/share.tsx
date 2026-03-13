@@ -4,7 +4,7 @@
  */
 import { Loader2, SquareArrowOutUpRight } from 'lucide-react';
 import { toast } from 'sonner';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import dayjs from 'dayjs';
 
 import {
@@ -39,6 +39,15 @@ export function ShareOptions({ sessionId }: { sessionId: string }) {
 
   const isSharePending = useRef(false);
   const shareTimeoutRef = useRef<NodeJS.Timeout>(null);
+
+  // Cleanup timeout on component unmount
+  useEffect(() => {
+    return () => {
+      if (shareTimeoutRef.current) {
+        clearTimeout(shareTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const processShare = async (allowCollectShareReport: boolean, e) => {
     e.stopPropagation();
