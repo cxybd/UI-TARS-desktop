@@ -4,7 +4,7 @@
  */
 import { FileText, Loader2, SquareArrowOutUpRight } from 'lucide-react';
 import { toast } from 'sonner';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 import { Button } from '@renderer/components/ui/button';
 import {
@@ -182,6 +182,15 @@ export function ShareOptions() {
 
     await processShare(type, false);
   };
+
+  // Cleanup timeout on component unmount
+  useEffect(() => {
+    return () => {
+      if (shareTimeoutRef.current) {
+        clearTimeout(shareTimeoutRef.current);
+      }
+    };
+  }, []);
 
   return (
     <>
